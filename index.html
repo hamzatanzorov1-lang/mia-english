@@ -125,7 +125,7 @@ const MODELS=['gemini-flash-lite-latest','gemini-2.5-flash-lite','gemini-flash-l
 const GREET={en:"Hi! I'm Mia. How are you today?",ru:"Привет! Я Миа. Как у тебя сегодня дела?"};
 
 let cfg={key:store.get('mia-key')||'',voice:store.get('mia-voice')||'',rate:+(store.get('mia-rate')||0.9),level:store.get('mia-level')||'simple'};
-let active=false,history=[],rec=null,heard='',silent=0,endTimer=0,model=store.get('mia-model2')||MODELS[0];
+let active=false,history=[],rec=null,heard='',silent=0,endTimer=0,startedAt=0,watchdog=0,micFails=0,model=store.get('mia-model2')||MODELS[0];
 
 const setState=(s,txt)=>{document.body.dataset.s=s;$('state').textContent=txt};
 
@@ -164,27 +164,60 @@ function listen(){
   /* слушаем непрерывно и сами решаем, когда фраза закончилась: так паузы между словами не обрывают тебя */
   rec=new SR();rec.lang='en-US';rec.interimResults=true;rec.continuous=true;rec.maxAlternatives=1;
   const r0=rec;
+  /* сторож: если iPhone «молча» не включил микрофон после речи Mia — перезапускаем его */
+  let audioOn=false;
+  clearTimeout(watchdog);
+  watchdog=setTimeout(()=>{if(rec===r0&&!audioOn&&active){r0.onend=null;try{r0.abort()}catch(e){}rec=null;silent++;
+    if(silent>20){setState('idle','Я на паузе. Нажми «Продолжить», когда будешь готов.');stop(true);return}
+    setTimeout(listen,300)}},3500);
+  rec.onaudiostart=()=>{audioOn=true;micFails=0};
+  rec.onstart=()=>{if(/iPhone|iPad|Mac/.test(navigator.userAgent))return;audioOn=true};
   rec.onresult=e=>{
     if(rec!==r0)return;
+    audioOn=true;
+    /* склеиваем куски речи; iPhone иногда повторяет всю фразу целиком — не дублируем её */
     let txt='',lastFinal=false;
-    for(const r of e.results){txt+=r[0].transcript+' ';lastFinal=r.isFinal}
-    heard=txt.replace(/\s+/g,' ').trim();
+    for(const r of e.results){
+      const seg=r[0].transcript.trim();lastFinal=r.isFinal;
+      if(!seg)continue;
+      const cur=txt.trim().toLowerCase(),s=seg.toLowerCase();
+      if(!cur||s.startsWith(cur))txt=seg;
+      else if(!cur.endsWith(s))txt=txt.trim()+' '+seg;
+    }
+    const now=txt.replace(/\s+/g,' ').trim();
+    if(!now)return;
+    if(!heard)startedAt=Date.now();
+    /* iPhone присылает один и тот же текст повторно — таймер сбрасываем, только если текст изменился */
+    if(now===heard&&!lastFinal)return;
+    heard=now;
     $('me').innerHTML='';const b=document.createElement('b');b.textContent=heard;$('me').append('Ты: ',b);
     setState('listening','Слушаю… (нажми на шар, если закончил)');
     clearTimeout(endTimer);
-    endTimer=setTimeout(finish,lastFinal?1100:1700);
+    endTimer=setTimeout(finish,Date.now()-startedAt>20000?300:(lastFinal?900:1400));
   };
   rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){setState('idle','Разреши доступ к микрофону и распознаванию речи в Safari, потом нажми «Начать».');stop()}};
   rec.onend=()=>{
     if(rec!==r0)return;
-    rec=null;clearTimeout(endTimer);if(!active)return;
+    rec=null;clearTimeout(endTimer);clearTimeout(watchdog);if(!active)return;
     if(heard){silent=0;const t=heard;heard='';think(t)}
     else{silent++;if(silent>20){setState('idle','Я на паузе. Нажми «Продолжить», когда будешь готов.');stop(true);return}setTimeout(listen,150)}
   };
   try{rec.start();setState('listening','Слушаю…')}catch(e){rec=null;setTimeout(listen,400)}
 }
-function finish(){clearTimeout(endTimer);if(rec&&heard){try{rec.stop()}catch(e){}}}
-document.querySelector('.orb').addEventListener('click',()=>{if(document.body.dataset.s==='listening')finish()});
+/* фраза закончена: не ждём, пока iPhone сам закроет микрофон, а сразу отвечаем */
+function finish(){
+  clearTimeout(endTimer);clearTimeout(watchdog);
+  if(!active||!heard)return;
+  const t=heard,r=rec;heard='';rec=null;silent=0;
+  if(r){r.onresult=null;r.onend=null;r.onerror=null;try{r.abort()}catch(e){}}
+  think(t);
+}
+/* нажатие на шар: договорил — отвечает сразу; если микрофон завис — перезапускает его */
+document.querySelector('.orb').addEventListener('click',()=>{
+  if(document.body.dataset.s!=='listening')return;
+  if(heard)finish();
+  else if(rec){const r=rec;rec=null;r.onend=null;try{r.abort()}catch(e){}micFails=0;setTimeout(listen,200)}
+});
 
 /* ---------- brain ---------- */
 function rules(){
@@ -255,7 +288,7 @@ async function start(){
   listen();
 }
 function stop(soft){
-  active=false;try{rec&&rec.abort()}catch(e){}rec=null;speechSynthesis.cancel();
+  active=false;clearTimeout(watchdog);clearTimeout(endTimer);try{rec&&rec.abort()}catch(e){}rec=null;speechSynthesis.cancel();
   $('main').textContent=history.length?'Продолжить':'Начать';$('main').classList.remove('stop');
   if(!soft&&document.body.dataset.s!=='idle')setState('idle','Пауза. Нажми «Продолжить».');
   document.body.dataset.s='idle';
