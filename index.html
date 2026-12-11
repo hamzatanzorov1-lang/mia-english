@@ -183,20 +183,21 @@ function newCtx(){
   ctx.onstatechange=()=>{if(active&&ctx&&ctx.state!=='running'&&ctx.state!=='closed')ctx.resume().catch(()=>{})};
 }
 async function micOn(){
-  if(!ctx)newCtx();
-  if(ctx.state!=='running')await ctx.resume().catch(()=>{});
   if(!stream)stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  if(!ctx||ctx.state==='closed')newCtx();
+  if(ctx.state!=='running')await ctx.resume().catch(()=>{});
   if(src)return;
   src=ctx.createMediaStreamSource(stream);
   proc=ctx.createScriptProcessor(4096,1,1);
   proc.onaudioprocess=onAudio;
   src.connect(proc);proc.connect(ctx.destination);
 }
+/* выключаем микрофон полностью — иначе iPhone глушит голос Mia */
 function micOff(){
   try{proc&&(proc.onaudioprocess=null,proc.disconnect())}catch(e){}
   try{src&&src.disconnect()}catch(e){}
   if(stream)stream.getTracks().forEach(t=>t.stop());
-  stream=src=proc=null;
+  stream=src=proc=null;listening=false;talking=false;
 }
 /* если звук с микрофона не идёт — пересобираем всё заново */
 async function rebuildMic(){
@@ -338,6 +339,7 @@ async function think(audio){
     if(r.fix&&r.fix.right){$('fixOk').textContent=r.fix.right;$('fixWhy').textContent=r.fix.why_ru||'';$('fix').hidden=false}
     else $('fix').hidden=true;
     show(r.reply,r.reply_ru);
+    micOff();
     setState('speaking','Говорит… (нажми на шар, чтобы перебить)');
     if(r.fix&&r.fix.right){await speak('You can say: '+r.fix.right);await pause(300)}
     if(!active)return;
@@ -369,6 +371,7 @@ async function start(){
   speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
   try{await micOn()}catch(e){D.err='мик: '+(e&&e.name||e);stop();setState('idle','Нет доступа к микрофону. Разреши микрофон для этого сайта и нажми «Продолжить».');return}
   if(!history.length){
+    micOff();
     show(GREET.en,GREET.ru);$('me').textContent='';$('fix').hidden=true;
     history.push({role:'model',parts:[{text:GREET.en}]});
     setState('speaking','Говорит…');await speak(GREET.en);
