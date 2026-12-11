@@ -155,9 +155,12 @@ function loadVoices(){
 speechSynthesis.onvoiceschanged=loadVoices;loadVoices();
 const pickVoice=()=>voices.find(v=>v.name===cfg.voice)||voices[0]||null;
 let speakingDone=null;
+/* режим звука iPhone (Safari 16.4+): 'playback' — громко через динамик даже в беззвучном режиме */
+function session(t){try{if(navigator.audioSession)navigator.audioSession.type=t}catch(e){}}
 function speak(text){
   return new Promise(res=>{
     if(!text){res();return}
+    session('playback');
     speechSynthesis.cancel();
     const u=new SpeechSynthesisUtterance(text);
     const v=pickVoice();if(v)u.voice=v;
@@ -183,6 +186,7 @@ function newCtx(){
   ctx.onstatechange=()=>{if(active&&ctx&&ctx.state!=='running'&&ctx.state!=='closed')ctx.resume().catch(()=>{})};
 }
 async function micOn(){
+  session('play-and-record');
   if(!stream)stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
   if(!ctx||ctx.state==='closed')newCtx();
   if(ctx.state!=='running')await ctx.resume().catch(()=>{});
@@ -198,6 +202,7 @@ function micOff(){
   try{src&&src.disconnect()}catch(e){}
   if(stream)stream.getTracks().forEach(t=>t.stop());
   stream=src=proc=null;listening=false;talking=false;
+  try{ctx&&ctx.close()}catch(e){}ctx=null;            /* освобождаем звук для голоса Mia */
 }
 /* если звук с микрофона не идёт — пересобираем всё заново */
 async function rebuildMic(){
