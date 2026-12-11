@@ -121,11 +121,11 @@ input,select{font:16px Manrope,sans-serif;background:var(--soft);color:var(--ink
 const $=id=>document.getElementById(id);
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-const MODELS=['gemini-flash-latest','gemini-2.5-flash','gemini-flash-lite-latest','gemini-2.0-flash'];
+const MODELS=['gemini-flash-lite-latest','gemini-2.5-flash-lite','gemini-flash-latest','gemini-2.5-flash','gemini-2.0-flash'];
 const GREET={en:"Hi! I'm Mia. How are you today?",ru:"Привет! Я Миа. Как у тебя сегодня дела?"};
 
 let cfg={key:store.get('mia-key')||'',voice:store.get('mia-voice')||'',rate:+(store.get('mia-rate')||0.9),level:store.get('mia-level')||'simple'};
-let active=false,history=[],rec=null,heard='',silent=0,model=store.get('mia-model')||MODELS[0];
+let active=false,history=[],rec=null,heard='',silent=0,endTimer=0,model=store.get('mia-model2')||MODELS[0];
 
 const setState=(s,txt)=>{document.body.dataset.s=s;$('state').textContent=txt};
 
@@ -160,28 +160,37 @@ function speak(text){
 function listen(){
   if(!active)return;
   if(!SR){setState('idle','Распознавание речи не работает здесь. Открой Mia в Safari.');stop();return}
-  heard='';
-  rec=new SR();rec.lang='en-US';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;
+  heard='';clearTimeout(endTimer);
+  /* слушаем непрерывно и сами решаем, когда фраза закончилась: так паузы между словами не обрывают тебя */
+  rec=new SR();rec.lang='en-US';rec.interimResults=true;rec.continuous=true;rec.maxAlternatives=1;
+  const r0=rec;
   rec.onresult=e=>{
-    let fin='',tmp='';
-    for(const r of e.results){(r.isFinal?fin+=r[0].transcript:tmp+=r[0].transcript)}
-    heard=(fin||tmp).trim();
+    if(rec!==r0)return;
+    let txt='',lastFinal=false;
+    for(const r of e.results){txt+=r[0].transcript+' ';lastFinal=r.isFinal}
+    heard=txt.replace(/\s+/g,' ').trim();
     $('me').innerHTML='';const b=document.createElement('b');b.textContent=heard;$('me').append('Ты: ',b);
+    setState('listening','Слушаю… (нажми на шар, если закончил)');
+    clearTimeout(endTimer);
+    endTimer=setTimeout(finish,lastFinal?1100:1700);
   };
   rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){setState('idle','Разреши доступ к микрофону и распознаванию речи в Safari, потом нажми «Начать».');stop()}};
   rec.onend=()=>{
-    rec=null;if(!active)return;
-    if(heard){silent=0;think(heard)}
-    else{silent++;if(silent>12){setState('idle','Я на паузе. Нажми «Продолжить», когда будешь готов.');stop(true);return}setTimeout(listen,250)}
+    if(rec!==r0)return;
+    rec=null;clearTimeout(endTimer);if(!active)return;
+    if(heard){silent=0;const t=heard;heard='';think(t)}
+    else{silent++;if(silent>20){setState('idle','Я на паузе. Нажми «Продолжить», когда будешь готов.');stop(true);return}setTimeout(listen,150)}
   };
-  try{rec.start();setState('listening','Слушаю…')}catch(e){setTimeout(listen,400)}
+  try{rec.start();setState('listening','Слушаю…')}catch(e){rec=null;setTimeout(listen,400)}
 }
+function finish(){clearTimeout(endTimer);if(rec&&heard){try{rec.stop()}catch(e){}}}
+document.querySelector('.orb').addEventListener('click',()=>{if(document.body.dataset.s==='listening')finish()});
 
 /* ---------- brain ---------- */
 function rules(){
   return `You are Mia, a warm, gentle and patient English conversation partner for a Russian man who is just starting to learn English. This is a spoken voice conversation.
 Level: ${cfg.level==='simple'?'very simple English (A1-A2): short sentences, the most common words, one idea at a time':'intermediate English (B1): natural everyday English, still clear'}.
-His words come from speech recognition, so ignore punctuation and capital letters, and guess sensibly if a word was misheard.
+His words come from speech recognition and he has a strong Russian accent, so words are often misheard: ignore punctuation and capital letters, and guess what he most likely meant from the context. If you really cannot understand him, set "fix": null and kindly ask him to say it again in simple words.
 For each of his messages:
 1. If his English has a real mistake (grammar, wrong word, word order, missing words), set "fix": {"right": the corrected natural English sentence, "why_ru": one very short simple explanation in Russian}. If it is fine, "fix": null. Do not correct things that are already acceptable in spoken English.
 2. "reply": your answer in English only, 1-2 short sentences: react naturally like a friend, then ask one easy question to keep the conversation going.
@@ -189,19 +198,22 @@ For each of his messages:
 Return only JSON: {"fix": {...} or null, "reply": "...", "reply_ru": "..."}`;
 }
 async function ask(text){
-  const contents=[...history.slice(-20),{role:'user',parts:[{text}]}];
-  const body=JSON.stringify({systemInstruction:{parts:[{text:rules()}]},contents,generationConfig:{responseMimeType:'application/json',temperature:0.8}});
+  const contents=[...history.slice(-12),{role:'user',parts:[{text}]}];
+  /* быстрый режим: модель не «размышляет» перед ответом */
+  const mk=fast=>JSON.stringify({systemInstruction:{parts:[{text:rules()}]},contents,generationConfig:Object.assign({responseMimeType:'application/json',temperature:0.7,maxOutputTokens:400},fast?{thinkingConfig:{thinkingBudget:0}}:{})});
   const order=[model,...MODELS.filter(m=>m!==model)];
   let last='';
   for(const m of order){
-    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(cfg.key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body});
+    const url=`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(cfg.key)}`;
+    let r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:mk(true)});
+    if(r.status===400){const t=await r.clone().text();if(/thinking/i.test(t))r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:mk(false)})}
     if(r.status===404){last='404';continue}
     if(r.status===429)throw{code:'limit'};
     if(r.status===400||r.status===403){const t=await r.text();if(/API key|API_KEY|permission/i.test(t))throw{code:'key'};last=t;continue}
     if(!r.ok){last=String(r.status);continue}
     const j=await r.json();
     const raw=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');
-    if(m!==model){model=m;store.set('mia-model',m)}
+    if(m!==model){model=m;store.set('mia-model2',m)}
     return JSON.parse(raw.replace(/^```(json)?|```$/g,'').trim());
   }
   throw{code:'net',msg:last};
@@ -219,6 +231,7 @@ async function think(text){
     if(r.fix&&r.fix.right){await speak('You can say: '+r.fix.right);await pause(350)}
     if(!active)return;
     await speak(r.reply);
+    await pause(200);
     listen();
   }catch(e){
     if(e&&e.code==='key'){stop();openSetup('Ключ не подошёл. Проверь, что скопировал его целиком.');return}
