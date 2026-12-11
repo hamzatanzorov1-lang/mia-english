@@ -127,7 +127,12 @@ input,select{font:16px Manrope,sans-serif;background:var(--soft);color:var(--ink
 <script>
 {
 const $=id=>document.getElementById(id);
-const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+/* сохраняем настройки сразу в двух местах телефона: память сайта и cookie (на 2 года) */
+const ck=k=>{const m=document.cookie.match(new RegExp('(?:^|; )'+k+'=([^;]*)'));return m?decodeURIComponent(m[1]):null};
+const store={
+  get:k=>{let v=null;try{v=localStorage.getItem(k)}catch(e){}return v||ck(k)},
+  set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}try{document.cookie=k+'='+encodeURIComponent(v)+'; max-age=63072000; path=/; SameSite=Lax; Secure'}catch(e){}}
+};
 const MODELS=['gemini-flash-lite-latest','gemini-2.5-flash-lite','gemini-flash-latest','gemini-2.5-flash','gemini-2.0-flash'];
 const GREET={en:"Hi! I'm Mia. How are you today?",ru:"Привет! Я Миа. Как у тебя сегодня дела?"};
 
