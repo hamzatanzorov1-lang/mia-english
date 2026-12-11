@@ -137,7 +137,7 @@ const MODELS=['gemini-flash-lite-latest','gemini-2.5-flash-lite','gemini-flash-l
 const GREET={en:"Hi! I'm Mia. How are you today?",ru:"Привет! Я Миа. Как у тебя сегодня дела?"};
 
 let cfg={key:store.get('mia-key')||'',voice:store.get('mia-voice')||'',rate:+(store.get('mia-rate')||0.9),level:store.get('mia-level')||'simple'};
-let active=false,history=[],model=store.get('mia-model3')||MODELS[0];
+let active=false,history=[],model=store.get('mia-model4')||'';
 const setState=(s,txt)=>{document.body.dataset.s=s;$('state').textContent=txt};
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const orb=document.querySelector('.orb');
@@ -284,22 +284,45 @@ async function post(url,body){
   catch(e){D.google=e&&e.name==='AbortError'?'нет ответа 20с':'нет связи';throw{code:e&&e.name==='AbortError'?'slow':'net'}}
   finally{clearTimeout(t)}
 }
+/* узнаём у Google, какие модели есть прямо сейчас, и выбираем самую быструю актуальную */
+let modelList=null;
+async function getModels(){
+  if(modelList)return modelList;
+  try{
+    const r=await post0(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(cfg.key)}`);
+    if(r.ok){
+      const j=await r.json();
+      const bad=/tts|image|embed|live|native-audio|aqa|gemma|robotics|computer|learnlm|veo|imagen|lyria|exp/i;
+      const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/gemini/i.test(m.name)&&!bad.test(m.name)).map(m=>m.name.replace('models/',''));
+      const ver=n=>parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/)||[,0])[1])||0;
+      const score=n=>(/flash-lite/.test(n)?3000:/flash/.test(n)?2000:/pro/.test(n)?500:0)+(/latest/.test(n)?200:0)+ver(n)*20-(/preview/.test(n)?15:0);
+      ok.sort((a,b)=>score(b)-score(a));
+      if(ok.length){modelList=ok.slice(0,6);D.google='модели: '+modelList.slice(0,2).join(', ');return modelList}
+    }else{const t=await r.text();if(/API key|API_KEY/i.test(t))throw{code:'key'};if(/location is not supported|not supported in your country/i.test(t))throw{code:'region'}}
+  }catch(e){if(e&&e.code)throw e}
+  modelList=MODELS;return modelList;
+}
+async function post0(url){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),15000);
+  try{return await fetch(url,{signal:c.signal})}catch(e){throw{code:e&&e.name==='AbortError'?'slow':'net'}}finally{clearTimeout(t)}
+}
 async function ask(audio){
+  const list=await getModels();
   const contents=[...history.slice(-12),{role:'user',parts:[{inlineData:{mimeType:'audio/wav',data:audio}},{text:'(His voice message. Answer with the JSON.)'}]}];
   const mk=fast=>JSON.stringify({systemInstruction:{parts:[{text:rules()}]},contents,generationConfig:Object.assign({responseMimeType:'application/json',temperature:0.7,maxOutputTokens:500},fast?{thinkingConfig:{thinkingBudget:0}}:{})});
-  const order=[model,...MODELS.filter(m=>m!==model)];
+  const order=list.includes(model)?[model,...list.filter(m=>m!==model)]:list;
   let last='';
   for(const m of order){
     const url=`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(cfg.key)}`;
     let r=await post(url,mk(true));
     if(r.status===400){const t=await r.clone().text();if(/thinking/i.test(t))r=await post(url,mk(false))}
     D.google=m.replace('gemini-','')+' '+r.status;
-    if(r.status===404){last='модель '+m+' не найдена';continue}
+    if(r.status===404){last='модель '+m+' не найдена';modelList=modelList&&modelList.filter(x=>x!==m);continue}
     if(r.status===429)throw{code:'limit'};
     if(!r.ok){const t=await r.text();if(/API key|API_KEY/i.test(t))throw{code:'key'};if(/location is not supported|not supported in your country|region/i.test(t))throw{code:'region'};last=(t.match(/"message":\s*"([^"]+)/)||[,r.status])[1];continue}
     const j=await r.json();
     const raw=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');
-    if(m!==model){model=m;store.set('mia-model3',m)}
+    if(m!==model){model=m;store.set('mia-model4',m)}
     return JSON.parse(raw.replace(/^```(json)?|```$/g,'').trim());
   }
   throw{code:'other',msg:last};
@@ -377,10 +400,14 @@ $('gtest').onclick=async()=>{
   const k=$('key').value.trim();$('setErr').textContent='Проверяю…';
   const c=new AbortController(),t=setTimeout(()=>c.abort(),20000);
   try{
-    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${encodeURIComponent(k)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts:[{text:'Say OK'}]}]}),signal:c.signal});
+    const old=cfg.key;cfg.key=k;modelList=null;
+    let list;try{list=await getModels()}finally{cfg.key=old||k}
+    const m=list[0];
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(k)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts:[{text:'Say OK'}]}]}),signal:c.signal});
     const tx=await r.text();
-    $('setErr').textContent=r.ok?'✅ Google отвечает, ключ работает.':('❌ Ответ Google '+r.status+': '+((tx.match(/"message":\s*"([^"]+)/)||[,tx.slice(0,160)])[1]));
-  }catch(e){$('setErr').textContent=e.name==='AbortError'?'❌ Google не ответил за 20 секунд — похоже, нужен VPN.':'❌ Нет связи с Google: '+e.message}
+    $('setErr').textContent=r.ok?('✅ Google отвечает, ключ работает. Модель: '+m):('❌ Ответ Google '+r.status+' ('+m+'): '+((tx.match(/"message":\s*"([^"]+)/)||[,tx.slice(0,160)])[1]));
+  }catch(e){if(e&&e.code){$('setErr').textContent=e.code==='key'?'❌ Ключ не подошёл.':e.code==='region'?'❌ Google не работает из твоей страны — нужен VPN.':'❌ Нет связи с Google.';return}
+    $('setErr').textContent=e.name==='AbortError'?'❌ Google не ответил за 20 секунд — похоже, нужен VPN.':'❌ Нет связи с Google: '+e.message}
   finally{clearTimeout(t)}
 };
 $('test').onclick=()=>{cfg.voice=$('voice').value;cfg.rate=+$('rate').value;speak("Hi! I'm Mia. Let's practice English together.")};
