@@ -38,6 +38,9 @@ body[data-s=speaking] .orb{background:radial-gradient(circle at 35% 30%,#fff 0,#
 @keyframes ring{0%{transform:scale(.92);opacity:.9}100%{transform:scale(1.25);opacity:0}}
 @keyframes think{50%{transform:scale(.93);filter:brightness(1.25)}}
 @keyframes talk{from{transform:scale(.97)}to{transform:scale(1.05)}}
+.meter{width:140px;height:6px;border-radius:3px;background:var(--line);overflow:hidden;opacity:0;transition:opacity .3s}
+body[data-s=listening] .meter{opacity:1}
+.meter i{display:block;height:100%;width:0;background:var(--glow);transition:width .08s}
 .state{font-size:14px;color:var(--mute);min-height:20px;text-align:center}
 
 .lines{width:100%;max-width:560px;display:flex;flex-direction:column;gap:12px;text-align:center}
@@ -77,6 +80,7 @@ input,select{font:16px Manrope,sans-serif;background:var(--soft);color:var(--ink
 
 <section class="stage">
   <div class="orb" aria-hidden="true"></div>
+  <div class="meter" id="meter"><i id="lvl"></i></div>
   <div class="state" id="state">Нажми «Начать» и просто говори</div>
   <div class="lines">
     <div class="me" id="me"></div>
@@ -157,13 +161,18 @@ function speak(text){
 }
 
 /* ================= МИКРОФОН: запись + определение, когда ты говоришь ================= */
-let ctx=null,stream=null,src=null,proc=null;
-let listening=false,talking=false,chunks=[],pre=[],noise=0.006,lastVoice=0,talkStart=0,voiced=0;
+let ctx=null,stream=null,src=null,proc=null,lastProc=0,heardSignal=false;
+let listening=false,talking=false,chunks=[],pre=[],noise=0.004,lastVoice=0,talkStart=0,voiced=0,health=0;
+function newCtx(){
+  try{ctx&&ctx.close()}catch(e){}
+  ctx=new (window.AudioContext||window.webkitAudioContext)();
+  ctx.onstatechange=()=>{if(active&&ctx&&ctx.state!=='running'&&ctx.state!=='closed')ctx.resume().catch(()=>{})};
+}
 async function micOn(){
-  if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)();
-  if(ctx.state!=='running')await ctx.resume();
-  if(stream)return;
-  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  if(!ctx)newCtx();
+  if(ctx.state!=='running')await ctx.resume().catch(()=>{});
+  if(!stream)stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  if(src)return;
   src=ctx.createMediaStreamSource(stream);
   proc=ctx.createScriptProcessor(4096,1,1);
   proc.onaudioprocess=onAudio;
@@ -175,37 +184,56 @@ function micOff(){
   if(stream)stream.getTracks().forEach(t=>t.stop());
   stream=src=proc=null;
 }
+/* если звук с микрофона не идёт — пересобираем всё заново */
+async function rebuildMic(){
+  try{proc&&(proc.onaudioprocess=null,proc.disconnect())}catch(e){}
+  try{src&&src.disconnect()}catch(e){}
+  src=proc=null;
+  if(stream&&stream.getAudioTracks().some(t=>t.readyState==='ended')){stream.getTracks().forEach(t=>t.stop());stream=null}
+  newCtx();
+  await micOn();
+}
 function onAudio(e){
   const d=e.inputBuffer.getChannelData(0);
   let s=0;for(let i=0;i<d.length;i+=4)s+=d[i]*d[i];
   const rms=Math.sqrt(s/(d.length/4));
+  lastProc=performance.now();if(rms>0)heardSignal=true;
   if(!listening)return;
-  const now=performance.now();
-  const thr=Math.max(0.012,noise*3.2);
-  orb.style.transform=`scale(${1+Math.min(rms*4,0.18)})`;
+  const now=lastProc;
+  const thr=Math.max(0.008,noise*2.6);
+  $('lvl').style.width=Math.min(100,rms/thr*45)+'%';
+  orb.style.transform=`scale(${1+Math.min(rms*5,0.18)})`;
   if(!talking){
     if(rms<thr)noise=noise*0.95+rms*0.05;
     pre.push(new Float32Array(d));if(pre.length>5)pre.shift();
     if(rms>thr){talking=true;talkStart=now;lastVoice=now;voiced=0;chunks=pre.slice();pre=[];setState('listening','Слышу тебя… (нажми на шар, когда закончишь)')}
   }else{
     chunks.push(new Float32Array(d));
-    if(rms>thr*0.75){lastVoice=now;voiced+=d.length/ctx.sampleRate}
+    if(rms>thr*0.7){lastVoice=now;voiced+=d.length/ctx.sampleRate}
     if(now-lastVoice>1300||now-talkStart>25000)endTurn();
   }
 }
 function listen(){
   if(!active)return;
-  talking=false;chunks=[];pre=[];listening=true;
+  talking=false;chunks=[];pre=[];listening=true;heardSignal=false;
   setState('listening','Слушаю… говори');
+  const mark=performance.now();
+  clearTimeout(health);
+  health=setTimeout(async()=>{
+    if(!active||!listening||talking)return;
+    if(lastProc<mark||!heardSignal){                /* микрофон «уснул» */
+      try{await rebuildMic()}catch(e){stop();setState('idle','Нет доступа к микрофону. Разреши микрофон для этого сайта и нажми «Продолжить».');return}
+      setState('listening','Слушаю… говори (если шар не реагирует — нажми на него)');
+    }
+  },2000);
 }
 function endTurn(){
   if(!listening||!talking)return;
   listening=false;talking=false;orb.style.transform='';
   const ch=chunks;chunks=[];
   if(voiced<0.35){listen();return}           /* случайный звук, а не речь */
-  const wav=toWav(ch,ctx.sampleRate);
-  micOff();
-  think(wav);
+  $('lvl').style.width='0';
+  think(toWav(ch,ctx.sampleRate));
 }
 /* перевод записи в WAV 16 кГц — этот формат Gemini понимает всегда */
 function toWav(chs,rate){
@@ -288,7 +316,7 @@ async function think(audio){
 async function resume(){
   if(!active)return;
   try{await micOn()}catch(e){stop();setState('idle','Нет доступа к микрофону. Разреши микрофон для этого сайта и нажми «Продолжить».');return}
-  await pause(150);listen();
+  await pause(250);listen();
 }
 function show(en,ru){$('en').textContent=en||'';$('ru').textContent=ru||''}
 
@@ -297,11 +325,10 @@ async function start(){
   if(!cfg.key){openSetup();return}
   active=true;$('main').textContent='Пауза';$('main').classList.add('stop');
   /* всё, что требует нажатия пальцем на iPhone, — сразу здесь */
-  try{if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)();ctx.resume()}catch(e){}
+  try{if(!ctx||ctx.state==='closed')newCtx();ctx.resume()}catch(e){}
   speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
   try{await micOn()}catch(e){stop();setState('idle','Нет доступа к микрофону. Разреши микрофон для этого сайта и нажми «Продолжить».');return}
   if(!history.length){
-    micOff();
     show(GREET.en,GREET.ru);$('me').textContent='';$('fix').hidden=true;
     history.push({role:'model',parts:[{text:GREET.en}]});
     setState('speaking','Говорит…');await speak(GREET.en);
@@ -309,8 +336,8 @@ async function start(){
   }else listen();
 }
 function stop(){
-  active=false;listening=false;talking=false;orb.style.transform='';
-  micOff();speechSynthesis.cancel();
+  active=false;listening=false;talking=false;orb.style.transform='';clearTimeout(health);
+  micOff();try{ctx&&ctx.close()}catch(e){}ctx=null;speechSynthesis.cancel();
   $('main').textContent=history.length?'Продолжить':'Начать';$('main').classList.remove('stop');
   setState('idle','Пауза. Нажми «Продолжить».');
 }
@@ -318,6 +345,7 @@ $('main').onclick=()=>active?stop():start();
 orb.addEventListener('click',()=>{
   const s=document.body.dataset.s;
   if(s==='listening'&&talking)endTurn();                 /* договорил — отвечает сразу */
+  else if(s==='listening'){rebuildMic().then(listen).catch(()=>{})} /* разбудить микрофон */
   else if(s==='speaking'){speechSynthesis.cancel();speakingDone&&speakingDone()} /* перебить её */
 });
 
