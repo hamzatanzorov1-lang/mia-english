@@ -120,16 +120,16 @@ input,select{font:16px Manrope,sans-serif;background:var(--soft);color:var(--ink
 {
 const $=id=>document.getElementById(id);
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const MODELS=['gemini-flash-lite-latest','gemini-2.5-flash-lite','gemini-flash-latest','gemini-2.5-flash','gemini-2.0-flash'];
 const GREET={en:"Hi! I'm Mia. How are you today?",ru:"Привет! Я Миа. Как у тебя сегодня дела?"};
 
 let cfg={key:store.get('mia-key')||'',voice:store.get('mia-voice')||'',rate:+(store.get('mia-rate')||0.9),level:store.get('mia-level')||'simple'};
-let active=false,history=[],rec=null,heard='',silent=0,endTimer=0,startedAt=0,watchdog=0,micFails=0,model=store.get('mia-model2')||MODELS[0];
-
+let active=false,history=[],model=store.get('mia-model3')||MODELS[0];
 const setState=(s,txt)=>{document.body.dataset.s=s;$('state').textContent=txt};
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const orb=document.querySelector('.orb');
 
-/* ---------- voices ---------- */
+/* ================= ГОЛОС MIA (голоса iPhone) ================= */
 let voices=[];
 const PREF=['Ava','Zoe','Samantha','Allison','Susan','Nicky','Evan','Karen','Moira','Tessa','Serena','Google US English'];
 function loadVoices(){
@@ -141,166 +141,192 @@ function loadVoices(){
 }
 speechSynthesis.onvoiceschanged=loadVoices;loadVoices();
 const pickVoice=()=>voices.find(v=>v.name===cfg.voice)||voices[0]||null;
-
+let speakingDone=null;
 function speak(text){
   return new Promise(res=>{
     if(!text){res();return}
     speechSynthesis.cancel();
     const u=new SpeechSynthesisUtterance(text);
     const v=pickVoice();if(v)u.voice=v;
-    u.lang=v?v.lang:'en-US';u.rate=cfg.rate;u.pitch=1.05;
-    let done=false;const fin=()=>{if(!done){done=true;clearTimeout(t);res()}};
+    u.lang=v?v.lang:'en-US';u.rate=cfg.rate;u.pitch=1.05;u.volume=1;
+    let done=false;const fin=()=>{if(!done){done=true;clearTimeout(t);speakingDone=null;res()}};
     const t=setTimeout(fin,1500+text.length*95/cfg.rate);
-    u.onend=fin;u.onerror=fin;
+    speakingDone=fin;u.onend=fin;u.onerror=fin;
     speechSynthesis.speak(u);
   });
 }
 
-/* ---------- listening ---------- */
+/* ================= МИКРОФОН: запись + определение, когда ты говоришь ================= */
+let ctx=null,stream=null,src=null,proc=null;
+let listening=false,talking=false,chunks=[],pre=[],noise=0.006,lastVoice=0,talkStart=0,voiced=0;
+async function micOn(){
+  if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)();
+  if(ctx.state!=='running')await ctx.resume();
+  if(stream)return;
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  src=ctx.createMediaStreamSource(stream);
+  proc=ctx.createScriptProcessor(4096,1,1);
+  proc.onaudioprocess=onAudio;
+  src.connect(proc);proc.connect(ctx.destination);
+}
+function micOff(){
+  try{proc&&(proc.onaudioprocess=null,proc.disconnect())}catch(e){}
+  try{src&&src.disconnect()}catch(e){}
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=src=proc=null;
+}
+function onAudio(e){
+  const d=e.inputBuffer.getChannelData(0);
+  let s=0;for(let i=0;i<d.length;i+=4)s+=d[i]*d[i];
+  const rms=Math.sqrt(s/(d.length/4));
+  if(!listening)return;
+  const now=performance.now();
+  const thr=Math.max(0.012,noise*3.2);
+  orb.style.transform=`scale(${1+Math.min(rms*4,0.18)})`;
+  if(!talking){
+    if(rms<thr)noise=noise*0.95+rms*0.05;
+    pre.push(new Float32Array(d));if(pre.length>5)pre.shift();
+    if(rms>thr){talking=true;talkStart=now;lastVoice=now;voiced=0;chunks=pre.slice();pre=[];setState('listening','Слышу тебя… (нажми на шар, когда закончишь)')}
+  }else{
+    chunks.push(new Float32Array(d));
+    if(rms>thr*0.75){lastVoice=now;voiced+=d.length/ctx.sampleRate}
+    if(now-lastVoice>1300||now-talkStart>25000)endTurn();
+  }
+}
 function listen(){
   if(!active)return;
-  if(!SR){setState('idle','Распознавание речи не работает здесь. Открой Mia в Safari.');stop();return}
-  heard='';clearTimeout(endTimer);
-  /* слушаем непрерывно и сами решаем, когда фраза закончилась: так паузы между словами не обрывают тебя */
-  rec=new SR();rec.lang='en-US';rec.interimResults=true;rec.continuous=true;rec.maxAlternatives=1;
-  const r0=rec;
-  /* сторож: если iPhone «молча» не включил микрофон после речи Mia — перезапускаем его */
-  let audioOn=false;
-  clearTimeout(watchdog);
-  watchdog=setTimeout(()=>{if(rec===r0&&!audioOn&&active){r0.onend=null;try{r0.abort()}catch(e){}rec=null;silent++;
-    if(silent>20){setState('idle','Я на паузе. Нажми «Продолжить», когда будешь готов.');stop(true);return}
-    setTimeout(listen,300)}},3500);
-  rec.onaudiostart=()=>{audioOn=true;micFails=0};
-  rec.onstart=()=>{if(/iPhone|iPad|Mac/.test(navigator.userAgent))return;audioOn=true};
-  rec.onresult=e=>{
-    if(rec!==r0)return;
-    audioOn=true;
-    /* склеиваем куски речи; iPhone иногда повторяет всю фразу целиком — не дублируем её */
-    let txt='',lastFinal=false;
-    for(const r of e.results){
-      const seg=r[0].transcript.trim();lastFinal=r.isFinal;
-      if(!seg)continue;
-      const cur=txt.trim().toLowerCase(),s=seg.toLowerCase();
-      if(!cur||s.startsWith(cur))txt=seg;
-      else if(!cur.endsWith(s))txt=txt.trim()+' '+seg;
-    }
-    const now=txt.replace(/\s+/g,' ').trim();
-    if(!now)return;
-    if(!heard)startedAt=Date.now();
-    /* iPhone присылает один и тот же текст повторно — таймер сбрасываем, только если текст изменился */
-    if(now===heard&&!lastFinal)return;
-    heard=now;
-    $('me').innerHTML='';const b=document.createElement('b');b.textContent=heard;$('me').append('Ты: ',b);
-    setState('listening','Слушаю… (нажми на шар, если закончил)');
-    clearTimeout(endTimer);
-    endTimer=setTimeout(finish,Date.now()-startedAt>20000?300:(lastFinal?900:1400));
-  };
-  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){setState('idle','Разреши доступ к микрофону и распознаванию речи в Safari, потом нажми «Начать».');stop()}};
-  rec.onend=()=>{
-    if(rec!==r0)return;
-    rec=null;clearTimeout(endTimer);clearTimeout(watchdog);if(!active)return;
-    if(heard){silent=0;const t=heard;heard='';think(t)}
-    else{silent++;if(silent>20){setState('idle','Я на паузе. Нажми «Продолжить», когда будешь готов.');stop(true);return}setTimeout(listen,150)}
-  };
-  try{rec.start();setState('listening','Слушаю…')}catch(e){rec=null;setTimeout(listen,400)}
+  talking=false;chunks=[];pre=[];listening=true;
+  setState('listening','Слушаю… говори');
 }
-/* фраза закончена: не ждём, пока iPhone сам закроет микрофон, а сразу отвечаем */
-function finish(){
-  clearTimeout(endTimer);clearTimeout(watchdog);
-  if(!active||!heard)return;
-  const t=heard,r=rec;heard='';rec=null;silent=0;
-  if(r){r.onresult=null;r.onend=null;r.onerror=null;try{r.abort()}catch(e){}}
-  think(t);
+function endTurn(){
+  if(!listening||!talking)return;
+  listening=false;talking=false;orb.style.transform='';
+  const ch=chunks;chunks=[];
+  if(voiced<0.35){listen();return}           /* случайный звук, а не речь */
+  const wav=toWav(ch,ctx.sampleRate);
+  micOff();
+  think(wav);
 }
-/* нажатие на шар: договорил — отвечает сразу; если микрофон завис — перезапускает его */
-document.querySelector('.orb').addEventListener('click',()=>{
-  if(document.body.dataset.s!=='listening')return;
-  if(heard)finish();
-  else if(rec){const r=rec;rec=null;r.onend=null;try{r.abort()}catch(e){}micFails=0;setTimeout(listen,200)}
-});
+/* перевод записи в WAV 16 кГц — этот формат Gemini понимает всегда */
+function toWav(chs,rate){
+  let n=0;for(const c of chs)n+=c.length;
+  const all=new Float32Array(n);let o=0;for(const c of chs){all.set(c,o);o+=c.length}
+  const out=16000,ratio=rate/out,len=Math.floor(n/ratio);
+  const pcm=new Int16Array(len);
+  for(let i=0;i<len;i++){const a=Math.floor(i*ratio),b=Math.min(n,Math.floor((i+1)*ratio));let s=0;for(let j=a;j<b;j++)s+=all[j];s/=Math.max(1,b-a);pcm[i]=Math.max(-1,Math.min(1,s))*32767}
+  const buf=new ArrayBuffer(44+pcm.length*2),v=new DataView(buf);
+  const w=(p,s)=>{for(let i=0;i<s.length;i++)v.setUint8(p+i,s.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+pcm.length*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,out,true);v.setUint32(28,out*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,pcm.length*2,true);
+  new Int16Array(buf,44).set(pcm);
+  let bin='';const u8=new Uint8Array(buf);for(let i=0;i<u8.length;i+=32768)bin+=String.fromCharCode.apply(null,u8.subarray(i,i+32768));
+  return btoa(bin);
+}
 
-/* ---------- brain ---------- */
+/* ================= МОЗГ (Gemini) ================= */
 function rules(){
-  return `You are Mia, a warm, gentle and patient English conversation partner for a Russian man who is just starting to learn English. This is a spoken voice conversation.
+  return `You are Mia, a warm, gentle and patient English conversation partner for a Russian man who is just starting to learn English. This is a live spoken voice conversation.
 Level: ${cfg.level==='simple'?'very simple English (A1-A2): short sentences, the most common words, one idea at a time':'intermediate English (B1): natural everyday English, still clear'}.
-His words come from speech recognition and he has a strong Russian accent, so words are often misheard: ignore punctuation and capital letters, and guess what he most likely meant from the context. If you really cannot understand him, set "fix": null and kindly ask him to say it again in simple words.
-For each of his messages:
-1. If his English has a real mistake (grammar, wrong word, word order, missing words), set "fix": {"right": the corrected natural English sentence, "why_ru": one very short simple explanation in Russian}. If it is fine, "fix": null. Do not correct things that are already acceptable in spoken English.
-2. "reply": your answer in English only, 1-2 short sentences: react naturally like a friend, then ask one easy question to keep the conversation going.
-3. "reply_ru": a natural Russian translation of "reply".
-Return only JSON: {"fix": {...} or null, "reply": "...", "reply_ru": "..."}`;
+You receive an audio recording of what he just said. He has a strong Russian accent. Listen carefully and understand what he means.
+Return only JSON with these fields:
+- "heard": exactly what he said, written in the language he spoke. If the audio has no real speech (only noise, breathing or silence), return "heard": "" and leave the other fields empty.
+- "fix": if his English has a real mistake (grammar, wrong word, word order, missing words) give {"right": the corrected natural English sentence, "why_ru": one very short simple explanation in Russian}. If he spoke Russian (all or part), give {"right": how to say it naturally in English, "why_ru": "Так это говорят по-английски"}. If his English is fine, "fix": null. Do not correct pronunciation or things that are acceptable in spoken English.
+- "reply": your answer in English only, 1-2 short sentences: react naturally like a friend, then ask one easy question to keep the conversation going. If you could not understand him, kindly ask him to say it again.
+- "reply_ru": a natural Russian translation of "reply".`;
 }
-async function ask(text){
-  const contents=[...history.slice(-12),{role:'user',parts:[{text}]}];
-  /* быстрый режим: модель не «размышляет» перед ответом */
-  const mk=fast=>JSON.stringify({systemInstruction:{parts:[{text:rules()}]},contents,generationConfig:Object.assign({responseMimeType:'application/json',temperature:0.7,maxOutputTokens:400},fast?{thinkingConfig:{thinkingBudget:0}}:{})});
+/* запрос с ограничением по времени: не ждём вечно */
+async function post(url,body){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),20000);
+  try{return await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body,signal:c.signal})}
+  catch(e){throw{code:e&&e.name==='AbortError'?'slow':'net'}}
+  finally{clearTimeout(t)}
+}
+async function ask(audio){
+  const contents=[...history.slice(-12),{role:'user',parts:[{inlineData:{mimeType:'audio/wav',data:audio}},{text:'(His voice message. Answer with the JSON.)'}]}];
+  const mk=fast=>JSON.stringify({systemInstruction:{parts:[{text:rules()}]},contents,generationConfig:Object.assign({responseMimeType:'application/json',temperature:0.7,maxOutputTokens:500},fast?{thinkingConfig:{thinkingBudget:0}}:{})});
   const order=[model,...MODELS.filter(m=>m!==model)];
   let last='';
   for(const m of order){
     const url=`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(cfg.key)}`;
-    let r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:mk(true)});
-    if(r.status===400){const t=await r.clone().text();if(/thinking/i.test(t))r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:mk(false)})}
-    if(r.status===404){last='404';continue}
+    let r=await post(url,mk(true));
+    if(r.status===400){const t=await r.clone().text();if(/thinking/i.test(t))r=await post(url,mk(false))}
+    if(r.status===404){last='модель '+m+' не найдена';continue}
     if(r.status===429)throw{code:'limit'};
-    if(r.status===400||r.status===403){const t=await r.text();if(/API key|API_KEY|permission/i.test(t))throw{code:'key'};last=t;continue}
-    if(!r.ok){last=String(r.status);continue}
+    if(!r.ok){const t=await r.text();if(/API key|API_KEY/i.test(t))throw{code:'key'};if(/location is not supported|not supported in your country|region/i.test(t))throw{code:'region'};last=(t.match(/"message":\s*"([^"]+)/)||[,r.status])[1];continue}
     const j=await r.json();
     const raw=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');
-    if(m!==model){model=m;store.set('mia-model2',m)}
+    if(m!==model){model=m;store.set('mia-model3',m)}
     return JSON.parse(raw.replace(/^```(json)?|```$/g,'').trim());
   }
-  throw{code:'net',msg:last};
+  throw{code:'other',msg:last};
 }
-async function think(text){
+async function think(audio){
   setState('thinking','Думаю…');
   try{
-    const r=await ask(text);
+    const r=await ask(audio);
     if(!active)return;
-    history.push({role:'user',parts:[{text}]},{role:'model',parts:[{text:r.reply||''}]});
+    if(!r.heard||!r.reply){await resume();return}
+    $('me').innerHTML='';const b=document.createElement('b');b.textContent=r.heard;$('me').append('Ты: ',b);
+    history.push({role:'user',parts:[{text:r.heard}]},{role:'model',parts:[{text:r.reply}]});
     if(r.fix&&r.fix.right){$('fixOk').textContent=r.fix.right;$('fixWhy').textContent=r.fix.why_ru||'';$('fix').hidden=false}
     else $('fix').hidden=true;
     show(r.reply,r.reply_ru);
-    setState('speaking','Говорит…');
-    if(r.fix&&r.fix.right){await speak('You can say: '+r.fix.right);await pause(350)}
+    setState('speaking','Говорит… (нажми на шар, чтобы перебить)');
+    if(r.fix&&r.fix.right){await speak('You can say: '+r.fix.right);await pause(300)}
     if(!active)return;
     await speak(r.reply);
-    await pause(200);
-    listen();
+    await resume();
   }catch(e){
     if(e&&e.code==='key'){stop();openSetup('Ключ не подошёл. Проверь, что скопировал его целиком.');return}
-    if(e&&e.code==='limit'){setState('idle','Бесплатный лимит на минуту или на сегодня закончился. Подожди немного и нажми «Продолжить».');stop(true);return}
-    setState('idle','Нет связи с интернетом или Google. Нажми «Продолжить».');stop(true);
+    if(e&&e.code==='region'){stop();setState('idle','Google не даёт пользоваться Gemini из твоей страны. Включи VPN (например, страна — ОАЭ, Европа или США) и нажми «Продолжить».');return}
+    if(e&&e.code==='slow'){stop();setState('idle','Google не ответил за 20 секунд. Похоже, он недоступен из твоей сети — попробуй с VPN и нажми «Продолжить».');return}
+    if(e&&e.code==='net'){stop();setState('idle','Не получилось связаться с Google. Проверь интернет или включи VPN и нажми «Продолжить».');return}
+    if(e&&e.code==='limit'){stop();setState('idle','Бесплатный лимит Gemini на минуту или на сегодня закончился. Подожди и нажми «Продолжить».');return}
+    stop();setState('idle','Ошибка: '+((e&&e.msg)||'нет связи с интернетом')+'. Нажми «Продолжить».');
   }
 }
-const pause=ms=>new Promise(r=>setTimeout(r,ms));
+async function resume(){
+  if(!active)return;
+  try{await micOn()}catch(e){stop();setState('idle','Нет доступа к микрофону. Разреши микрофон для этого сайта и нажми «Продолжить».');return}
+  await pause(150);listen();
+}
 function show(en,ru){$('en').textContent=en||'';$('ru').textContent=ru||''}
 
-/* ---------- start / stop ---------- */
+/* ================= КНОПКИ ================= */
 async function start(){
   if(!cfg.key){openSetup();return}
-  active=true;silent=0;$('main').textContent='Пауза';$('main').classList.add('stop');
-  speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); /* разблокировать звук на iPhone */
+  active=true;$('main').textContent='Пауза';$('main').classList.add('stop');
+  /* всё, что требует нажатия пальцем на iPhone, — сразу здесь */
+  try{if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)();ctx.resume()}catch(e){}
+  speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
+  try{await micOn()}catch(e){stop();setState('idle','Нет доступа к микрофону. Разреши микрофон для этого сайта и нажми «Продолжить».');return}
   if(!history.length){
+    micOff();
     show(GREET.en,GREET.ru);$('me').textContent='';$('fix').hidden=true;
     history.push({role:'model',parts:[{text:GREET.en}]});
     setState('speaking','Говорит…');await speak(GREET.en);
-  }
-  listen();
+    await resume();
+  }else listen();
 }
-function stop(soft){
-  active=false;clearTimeout(watchdog);clearTimeout(endTimer);try{rec&&rec.abort()}catch(e){}rec=null;speechSynthesis.cancel();
+function stop(){
+  active=false;listening=false;talking=false;orb.style.transform='';
+  micOff();speechSynthesis.cancel();
   $('main').textContent=history.length?'Продолжить':'Начать';$('main').classList.remove('stop');
-  if(!soft&&document.body.dataset.s!=='idle')setState('idle','Пауза. Нажми «Продолжить».');
-  document.body.dataset.s='idle';
+  setState('idle','Пауза. Нажми «Продолжить».');
 }
 $('main').onclick=()=>active?stop():start();
+orb.addEventListener('click',()=>{
+  const s=document.body.dataset.s;
+  if(s==='listening'&&talking)endTurn();                 /* договорил — отвечает сразу */
+  else if(s==='speaking'){speechSynthesis.cancel();speakingDone&&speakingDone()} /* перебить её */
+});
 
-/* ---------- settings ---------- */
+/* ================= НАСТРОЙКИ ================= */
 function openSetup(err){
   $('key').value=cfg.key;$('rate').value=String(cfg.rate);$('level').value=cfg.level;
   loadVoices();$('setErr').textContent=err||'';$('setup').classList.add('open');
 }
-$('gear').onclick=()=>{stop(true);openSetup()};
+$('gear').onclick=()=>{if(active)stop();openSetup()};
 $('setup').onclick=e=>{if(e.target===$('setup')&&cfg.key)$('setup').classList.remove('open')};
 $('test').onclick=()=>{cfg.voice=$('voice').value;cfg.rate=+$('rate').value;speak("Hi! I'm Mia. Let's practice English together.")};
 $('saveKey').onclick=()=>{
