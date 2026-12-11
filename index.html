@@ -53,6 +53,8 @@ body[data-s=listening] .meter{opacity:1}
 .fix .ok{font-size:18px;font-weight:600}
 .fix .why{font-size:14px;color:var(--mute);margin-top:4px}
 
+
+.diag{font:11px/1.4 ui-monospace,Menlo,monospace;color:#6f7690;text-align:center;padding:4px 0;word-break:break-word}
 footer{padding:10px 0 16px;display:flex;justify-content:center}
 .main{min-width:200px;height:56px;border-radius:999px;background:var(--ink);color:#07080c;font-weight:700;font-size:17px;padding:0 28px}
 .main.stop{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
@@ -90,6 +92,7 @@ input,select{font:16px Manrope,sans-serif;background:var(--soft);color:var(--ink
   </div>
 </section>
 
+<div class="diag" id="diag">диагностика: ещё не запускалась</div>
 <footer><button class="main" id="main">Начать</button></footer>
 
 <div class="sheet" id="setup">
@@ -116,6 +119,7 @@ input,select{font:16px Manrope,sans-serif;background:var(--soft);color:var(--ink
     </div>
     <p style="font-size:13px">Совет: самый мягкий голос — «Ava» или «Zoe». Скачай его бесплатно: Настройки iPhone → Универсальный доступ → Устный контент → Голоса → English → Ava (улучшенный). Потом перезапусти Mia.</p>
     <div class="err" id="setErr"></div>
+    <button class="btn alt" id="gtest">Проверить связь с Google</button>
     <div class="row"><button class="btn alt" id="test">Послушать голос</button><button class="btn" id="saveKey">Сохранить</button></div>
   </div>
 </div>
@@ -162,6 +166,11 @@ function speak(text){
 
 /* ================= МИКРОФОН: запись + определение, когда ты говоришь ================= */
 let ctx=null,stream=null,src=null,proc=null,lastProc=0,heardSignal=false;
+const D={frames:0,rms:0,max:0,err:'',google:'—',rebuilds:0};
+setInterval(()=>{
+  const tr=stream&&stream.getAudioTracks()[0];
+  $('diag').textContent=`звук: ${ctx?ctx.state+' '+ctx.sampleRate+'Гц':'нет'} | мик: ${tr?tr.readyState+(tr.muted?' muted':''):'нет'} | кадры: ${D.frames} | уровень: ${D.rms.toFixed(4)} макс ${D.max.toFixed(3)} | перезапуски: ${D.rebuilds} | google: ${D.google}${D.err?' | ошибка: '+D.err:''}`;
+},500);
 let listening=false,talking=false,chunks=[],pre=[],noise=0.004,lastVoice=0,talkStart=0,voiced=0,health=0;
 function newCtx(){
   try{ctx&&ctx.close()}catch(e){}
@@ -186,6 +195,7 @@ function micOff(){
 }
 /* если звук с микрофона не идёт — пересобираем всё заново */
 async function rebuildMic(){
+  D.rebuilds++;
   try{proc&&(proc.onaudioprocess=null,proc.disconnect())}catch(e){}
   try{src&&src.disconnect()}catch(e){}
   src=proc=null;
@@ -197,7 +207,7 @@ function onAudio(e){
   const d=e.inputBuffer.getChannelData(0);
   let s=0;for(let i=0;i<d.length;i+=4)s+=d[i]*d[i];
   const rms=Math.sqrt(s/(d.length/4));
-  lastProc=performance.now();if(rms>0)heardSignal=true;
+  lastProc=performance.now();if(rms>0)heardSignal=true;D.frames++;D.rms=rms;if(rms>D.max)D.max=rms;
   if(!listening)return;
   const now=lastProc;
   const thr=Math.max(0.008,noise*2.6);
@@ -266,7 +276,7 @@ Return only JSON with these fields:
 async function post(url,body){
   const c=new AbortController(),t=setTimeout(()=>c.abort(),20000);
   try{return await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body,signal:c.signal})}
-  catch(e){throw{code:e&&e.name==='AbortError'?'slow':'net'}}
+  catch(e){D.google=e&&e.name==='AbortError'?'нет ответа 20с':'нет связи';throw{code:e&&e.name==='AbortError'?'slow':'net'}}
   finally{clearTimeout(t)}
 }
 async function ask(audio){
@@ -278,6 +288,7 @@ async function ask(audio){
     const url=`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(cfg.key)}`;
     let r=await post(url,mk(true));
     if(r.status===400){const t=await r.clone().text();if(/thinking/i.test(t))r=await post(url,mk(false))}
+    D.google=m.replace('gemini-','')+' '+r.status;
     if(r.status===404){last='модель '+m+' не найдена';continue}
     if(r.status===429)throw{code:'limit'};
     if(!r.ok){const t=await r.text();if(/API key|API_KEY/i.test(t))throw{code:'key'};if(/location is not supported|not supported in your country|region/i.test(t))throw{code:'region'};last=(t.match(/"message":\s*"([^"]+)/)||[,r.status])[1];continue}
@@ -305,6 +316,7 @@ async function think(audio){
     await speak(r.reply);
     await resume();
   }catch(e){
+    D.err=(e&&(e.code+(e.msg?': '+e.msg:'')))||String(e);
     if(e&&e.code==='key'){stop();openSetup('Ключ не подошёл. Проверь, что скопировал его целиком.');return}
     if(e&&e.code==='region'){stop();setState('idle','Google не даёт пользоваться Gemini из твоей страны. Включи VPN (например, страна — ОАЭ, Европа или США) и нажми «Продолжить».');return}
     if(e&&e.code==='slow'){stop();setState('idle','Google не ответил за 20 секунд. Похоже, он недоступен из твоей сети — попробуй с VPN и нажми «Продолжить».');return}
@@ -327,7 +339,7 @@ async function start(){
   /* всё, что требует нажатия пальцем на iPhone, — сразу здесь */
   try{if(!ctx||ctx.state==='closed')newCtx();ctx.resume()}catch(e){}
   speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
-  try{await micOn()}catch(e){stop();setState('idle','Нет доступа к микрофону. Разреши микрофон для этого сайта и нажми «Продолжить».');return}
+  try{await micOn()}catch(e){D.err='мик: '+(e&&e.name||e);stop();setState('idle','Нет доступа к микрофону. Разреши микрофон для этого сайта и нажми «Продолжить».');return}
   if(!history.length){
     show(GREET.en,GREET.ru);$('me').textContent='';$('fix').hidden=true;
     history.push({role:'model',parts:[{text:GREET.en}]});
@@ -356,6 +368,16 @@ function openSetup(err){
 }
 $('gear').onclick=()=>{if(active)stop();openSetup()};
 $('setup').onclick=e=>{if(e.target===$('setup')&&cfg.key)$('setup').classList.remove('open')};
+$('gtest').onclick=async()=>{
+  const k=$('key').value.trim();$('setErr').textContent='Проверяю…';
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),20000);
+  try{
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${encodeURIComponent(k)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts:[{text:'Say OK'}]}]}),signal:c.signal});
+    const tx=await r.text();
+    $('setErr').textContent=r.ok?'✅ Google отвечает, ключ работает.':('❌ Ответ Google '+r.status+': '+((tx.match(/"message":\s*"([^"]+)/)||[,tx.slice(0,160)])[1]));
+  }catch(e){$('setErr').textContent=e.name==='AbortError'?'❌ Google не ответил за 20 секунд — похоже, нужен VPN.':'❌ Нет связи с Google: '+e.message}
+  finally{clearTimeout(t)}
+};
 $('test').onclick=()=>{cfg.voice=$('voice').value;cfg.rate=+$('rate').value;speak("Hi! I'm Mia. Let's practice English together.")};
 $('saveKey').onclick=()=>{
   const k=$('key').value.trim();
