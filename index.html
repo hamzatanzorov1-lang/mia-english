@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mia — English</title>
+<meta name="theme-color" content="#07080c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mia">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.json">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07080c;--ink:#f3f4f8;--mute:#9aa0b4;--soft:#141722;--line:#232838;--glow:#7cc8ff;--warm:#ffb38a;--fix:#ffe08a}
+*{box-sizing:border-box;margin:0;min-width:0}
+html,body{height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 Manrope,system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 18px env(safe-area-inset-bottom);overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+a{color:var(--glow)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 0 4px}
+.name{font-weight:700;font-size:18px;letter-spacing:.2px}
+.name small{display:block;font-weight:500;font-size:12px;color:var(--mute)}
+.gear{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--mute);font-size:22px}
+
+.stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;min-height:0}
+.orb{position:relative;width:min(46vw,190px);aspect-ratio:1;border-radius:50%;
+ background:radial-gradient(circle at 35% 30%,#fff 0,#cfeaff 12%,var(--glow) 38%,#2a4dff 72%,#10163a 100%);
+ box-shadow:0 0 60px 10px rgba(124,200,255,.35),inset 0 0 40px rgba(255,255,255,.25);transition:filter .4s,transform .4s}
+.orb::after{content:"";position:absolute;inset:-14px;border-radius:50%;border:2px solid rgba(124,200,255,.35);opacity:0}
+body[data-s=idle] .orb{filter:saturate(.35) brightness(.6)}
+body[data-s=listening] .orb::after{animation:ring 1.6s ease-out infinite}
+body[data-s=thinking] .orb{animation:think 1.1s ease-in-out infinite}
+body[data-s=speaking] .orb{background:radial-gradient(circle at 35% 30%,#fff 0,#ffe7d6 12%,var(--warm) 40%,#ff5f8a 75%,#3a0f2a 100%);box-shadow:0 0 70px 14px rgba(255,150,130,.38);animation:talk .5s ease-in-out infinite alternate}
+@keyframes ring{0%{transform:scale(.92);opacity:.9}100%{transform:scale(1.25);opacity:0}}
+@keyframes think{50%{transform:scale(.93);filter:brightness(1.25)}}
+@keyframes talk{from{transform:scale(.97)}to{transform:scale(1.05)}}
+.state{font-size:14px;color:var(--mute);min-height:20px;text-align:center}
+
+.lines{width:100%;max-width:560px;display:flex;flex-direction:column;gap:12px;text-align:center}
+.en{font-size:clamp(21px,5.6vw,27px);font-weight:600;line-height:1.3}
+.ru{font-size:17px;color:var(--mute)}
+.me{font-size:15px;color:var(--mute);font-style:italic;min-height:22px}
+.me b{font-style:normal;color:var(--ink);font-weight:500}
+.fix{background:rgba(255,224,138,.1);border:1px solid rgba(255,224,138,.35);border-radius:16px;padding:12px 14px;text-align:left}
+.fix .t{font-size:12px;color:var(--fix);font-weight:600;margin-bottom:2px}
+.fix .ok{font-size:18px;font-weight:600}
+.fix .why{font-size:14px;color:var(--mute);margin-top:4px}
+
+footer{padding:10px 0 16px;display:flex;justify-content:center}
+.main{min-width:200px;height:56px;border-radius:999px;background:var(--ink);color:#07080c;font-weight:700;font-size:17px;padding:0 28px}
+.main.stop{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:flex-end;justify-content:center;z-index:5}
+.sheet.open{display:flex}
+.panel{width:100%;max-width:560px;background:#10131c;border-radius:22px 22px 0 0;padding:22px 20px calc(22px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;max-height:92vh;overflow-y:auto}
+.panel h2{font-size:20px}
+.panel p,.panel li{font-size:15px;color:var(--mute)}
+.panel ol{padding-left:20px;display:flex;flex-direction:column;gap:4px}
+label{font-size:13px;color:var(--mute);display:flex;flex-direction:column;gap:6px}
+input,select{font:16px Manrope,sans-serif;background:var(--soft);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:12px;width:100%}
+.row{display:flex;gap:10px}
+.row>*{flex:1}
+.btn{height:50px;border-radius:14px;background:var(--ink);color:#07080c;font-weight:700}
+.btn.alt{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+.err{color:#ff8a8a;font-size:14px}
+</style>
+</head>
+<body data-s="idle">
+<header>
+  <div class="name">Mia<small>собеседник для английского</small></div>
+  <button class="gear" id="gear" aria-label="Настройки">⚙︎</button>
+</header>
+
+<section class="stage">
+  <div class="orb" aria-hidden="true"></div>
+  <div class="state" id="state">Нажми «Начать» и просто говори</div>
+  <div class="lines">
+    <div class="me" id="me"></div>
+    <div class="fix" id="fix" hidden><div class="t">Правильно сказать</div><div class="ok" id="fixOk"></div><div class="why" id="fixWhy"></div></div>
+    <div class="en" id="en"></div>
+    <div class="ru" id="ru"></div>
+  </div>
+</section>
+
+<footer><button class="main" id="main">Начать</button></footer>
+
+<div class="sheet" id="setup">
+  <div class="panel">
+    <h2>Подключи «мозг» — один раз</h2>
+    <p>Mia думает с помощью Gemini от Google. Это бесплатно, нужен только ключ:</p>
+    <ol>
+      <li>Открой <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a></li>
+      <li>Войди через свой Google-аккаунт</li>
+      <li>Нажми «Create API key» и скопируй ключ</li>
+      <li>Вставь его сюда</li>
+    </ol>
+    <label>Ключ Gemini<input id="key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza..."></label>
+    <label>Голос
+      <select id="voice"></select>
+    </label>
+    <div class="row">
+      <label>Темп речи
+        <select id="rate"><option value="0.8">Медленно</option><option value="0.9" selected>Спокойно</option><option value="1">Обычно</option></select>
+      </label>
+      <label>Уровень
+        <select id="level"><option value="simple" selected>Простой</option><option value="mid">Средний</option></select>
+      </label>
+    </div>
+    <p style="font-size:13px">Совет: самый мягкий голос — «Ava» или «Zoe». Скачай его бесплатно: Настройки iPhone → Универсальный доступ → Устный контент → Голоса → English → Ava (улучшенный). Потом перезапусти Mia.</p>
+    <div class="err" id="setErr"></div>
+    <div class="row"><button class="btn alt" id="test">Послушать голос</button><button class="btn" id="saveKey">Сохранить</button></div>
+  </div>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const MODELS=['gemini-flash-latest','gemini-2.5-flash','gemini-flash-lite-latest','gemini-2.0-flash'];
+const GREET={en:"Hi! I'm Mia. How are you today?",ru:"Привет! Я Миа. Как у тебя сегодня дела?"};
+
+let cfg={key:store.get('mia-key')||'',voice:store.get('mia-voice')||'',rate:+(store.get('mia-rate')||0.9),level:store.get('mia-level')||'simple'};
+let active=false,history=[],rec=null,heard='',silent=0,model=store.get('mia-model')||MODELS[0];
+
+const setState=(s,txt)=>{document.body.dataset.s=s;$('state').textContent=txt};
+
+/* ---------- voices ---------- */
+let voices=[];
+const PREF=['Ava','Zoe','Samantha','Allison','Susan','Nicky','Evan','Karen','Moira','Tessa','Serena','Google US English'];
+function loadVoices(){
+  voices=speechSynthesis.getVoices().filter(v=>/^en[-_]/i.test(v.lang));
+  const score=v=>{let i=PREF.findIndex(p=>v.name.includes(p));let s=i<0?50:i;if(/premium|enhanced|улучш/i.test(v.name))s-=30;if(/en[-_]US/i.test(v.lang))s-=1;return s};
+  voices.sort((a,b)=>score(a)-score(b));
+  $('voice').innerHTML=voices.map(v=>`<option value="${v.name.replace(/"/g,'&quot;')}">${v.name.replace(/</g,'&lt;')} (${v.lang})</option>`).join('');
+  if(cfg.voice&&voices.some(v=>v.name===cfg.voice))$('voice').value=cfg.voice;
+}
+speechSynthesis.onvoiceschanged=loadVoices;loadVoices();
+const pickVoice=()=>voices.find(v=>v.name===cfg.voice)||voices[0]||null;
+
+function speak(text){
+  return new Promise(res=>{
+    if(!text){res();return}
+    speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(text);
+    const v=pickVoice();if(v)u.voice=v;
+    u.lang=v?v.lang:'en-US';u.rate=cfg.rate;u.pitch=1.05;
+    let done=false;const fin=()=>{if(!done){done=true;clearTimeout(t);res()}};
+    const t=setTimeout(fin,1500+text.length*95/cfg.rate);
+    u.onend=fin;u.onerror=fin;
+    speechSynthesis.speak(u);
+  });
+}
+
+/* ---------- listening ---------- */
+function listen(){
+  if(!active)return;
+  if(!SR){setState('idle','Распознавание речи не работает здесь. Открой Mia в Safari.');stop();return}
+  heard='';
+  rec=new SR();rec.lang='en-US';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;
+  rec.onresult=e=>{
+    let fin='',tmp='';
+    for(const r of e.results){(r.isFinal?fin+=r[0].transcript:tmp+=r[0].transcript)}
+    heard=(fin||tmp).trim();
+    $('me').innerHTML='';const b=document.createElement('b');b.textContent=heard;$('me').append('Ты: ',b);
+  };
+  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){setState('idle','Разреши доступ к микрофону и распознаванию речи в Safari, потом нажми «Начать».');stop()}};
+  rec.onend=()=>{
+    rec=null;if(!active)return;
+    if(heard){silent=0;think(heard)}
+    else{silent++;if(silent>12){setState('idle','Я на паузе. Нажми «Продолжить», когда будешь готов.');stop(true);return}setTimeout(listen,250)}
+  };
+  try{rec.start();setState('listening','Слушаю…')}catch(e){setTimeout(listen,400)}
+}
+
+/* ---------- brain ---------- */
+function rules(){
+  return `You are Mia, a warm, gentle and patient English conversation partner for a Russian man who is just starting to learn English. This is a spoken voice conversation.
+Level: ${cfg.level==='simple'?'very simple English (A1-A2): short sentences, the most common words, one idea at a time':'intermediate English (B1): natural everyday English, still clear'}.
+His words come from speech recognition, so ignore punctuation and capital letters, and guess sensibly if a word was misheard.
+For each of his messages:
+1. If his English has a real mistake (grammar, wrong word, word order, missing words), set "fix": {"right": the corrected natural English sentence, "why_ru": one very short simple explanation in Russian}. If it is fine, "fix": null. Do not correct things that are already acceptable in spoken English.
+2. "reply": your answer in English only, 1-2 short sentences: react naturally like a friend, then ask one easy question to keep the conversation going.
+3. "reply_ru": a natural Russian translation of "reply".
+Return only JSON: {"fix": {...} or null, "reply": "...", "reply_ru": "..."}`;
+}
+async function ask(text){
+  const contents=[...history.slice(-20),{role:'user',parts:[{text}]}];
+  const body=JSON.stringify({systemInstruction:{parts:[{text:rules()}]},contents,generationConfig:{responseMimeType:'application/json',temperature:0.8}});
+  const order=[model,...MODELS.filter(m=>m!==model)];
+  let last='';
+  for(const m of order){
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(cfg.key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body});
+    if(r.status===404){last='404';continue}
+    if(r.status===429)throw{code:'limit'};
+    if(r.status===400||r.status===403){const t=await r.text();if(/API key|API_KEY|permission/i.test(t))throw{code:'key'};last=t;continue}
+    if(!r.ok){last=String(r.status);continue}
+    const j=await r.json();
+    const raw=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');
+    if(m!==model){model=m;store.set('mia-model',m)}
+    return JSON.parse(raw.replace(/^```(json)?|```$/g,'').trim());
+  }
+  throw{code:'net',msg:last};
+}
+async function think(text){
+  setState('thinking','Думаю…');
+  try{
+    const r=await ask(text);
+    if(!active)return;
+    history.push({role:'user',parts:[{text}]},{role:'model',parts:[{text:r.reply||''}]});
+    if(r.fix&&r.fix.right){$('fixOk').textContent=r.fix.right;$('fixWhy').textContent=r.fix.why_ru||'';$('fix').hidden=false}
+    else $('fix').hidden=true;
+    show(r.reply,r.reply_ru);
+    setState('speaking','Говорит…');
+    if(r.fix&&r.fix.right){await speak('You can say: '+r.fix.right);await pause(350)}
+    if(!active)return;
+    await speak(r.reply);
+    listen();
+  }catch(e){
+    if(e&&e.code==='key'){stop();openSetup('Ключ не подошёл. Проверь, что скопировал его целиком.');return}
+    if(e&&e.code==='limit'){setState('idle','Бесплатный лимит на минуту или на сегодня закончился. Подожди немного и нажми «Продолжить».');stop(true);return}
+    setState('idle','Нет связи с интернетом или Google. Нажми «Продолжить».');stop(true);
+  }
+}
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+function show(en,ru){$('en').textContent=en||'';$('ru').textContent=ru||''}
+
+/* ---------- start / stop ---------- */
+async function start(){
+  if(!cfg.key){openSetup();return}
+  active=true;silent=0;$('main').textContent='Пауза';$('main').classList.add('stop');
+  speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); /* разблокировать звук на iPhone */
+  if(!history.length){
+    show(GREET.en,GREET.ru);$('me').textContent='';$('fix').hidden=true;
+    history.push({role:'model',parts:[{text:GREET.en}]});
+    setState('speaking','Говорит…');await speak(GREET.en);
+  }
+  listen();
+}
+function stop(soft){
+  active=false;try{rec&&rec.abort()}catch(e){}rec=null;speechSynthesis.cancel();
+  $('main').textContent=history.length?'Продолжить':'Начать';$('main').classList.remove('stop');
+  if(!soft&&document.body.dataset.s!=='idle')setState('idle','Пауза. Нажми «Продолжить».');
+  document.body.dataset.s='idle';
+}
+$('main').onclick=()=>active?stop():start();
+
+/* ---------- settings ---------- */
+function openSetup(err){
+  $('key').value=cfg.key;$('rate').value=String(cfg.rate);$('level').value=cfg.level;
+  loadVoices();$('setErr').textContent=err||'';$('setup').classList.add('open');
+}
+$('gear').onclick=()=>{stop(true);openSetup()};
+$('setup').onclick=e=>{if(e.target===$('setup')&&cfg.key)$('setup').classList.remove('open')};
+$('test').onclick=()=>{cfg.voice=$('voice').value;cfg.rate=+$('rate').value;speak("Hi! I'm Mia. Let's practice English together.")};
+$('saveKey').onclick=()=>{
+  const k=$('key').value.trim();
+  if(k.length<20){$('setErr').textContent='Вставь ключ целиком — он длинный и начинается на AIza.';return}
+  cfg={key:k,voice:$('voice').value,rate:+$('rate').value,level:$('level').value};
+  store.set('mia-key',k);store.set('mia-voice',cfg.voice);store.set('mia-rate',cfg.rate);store.set('mia-level',cfg.level);
+  $('setup').classList.remove('open');setState('idle','Готово. Нажми «Начать» и просто говори');
+};
+if(!cfg.key)openSetup();
+}
+</script>
+</body>
+</html>
